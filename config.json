@@ -12,5 +12,5 @@
     "reggae": "reggae music",
     "rock": "rock music"
   },
-  "device": "cpu"
+  "device": "cuda"
 }
