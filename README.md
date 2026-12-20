@@ -1,5 +1,11 @@
 # MuLiX audio evaluation
 
+Install the plotting dependency once in your evaluation environment.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-eval.txt
+```
+
 Place clips in `dataset/` or set `dataset_path` in `config.json` to an absolute
 path such as `D:/Music` or a path relative to this project. Subfolders are included.
 Extract one copy of GTZAN, keeping the genre folders intact. Both
@@ -26,6 +32,57 @@ failure status after saving results if any clips failed.
 All matching clips are evaluated. For a test split, point `dataset_path` at
 that split alone, preserving genre folders. For unlabeled prediction, replace
 `genre_prompts` with a `labels` array of candidate strings.
+
+## Compare genre captions
+
+Run `evaluate.py` once to compare all five prompt sets on the same tracks.
+The baseline uses `genre_prompts` unchanged. Each entry in `caption_templates`
+replaces `{genre}` with the baseline phrase after removing a trailing
+` music`. For example, the jazz candidates across the five sets are
+
+| Set | Jazz caption |
+| --- | --- |
+| baseline | jazz music |
+| song | a jazz song |
+| track | a jazz track |
+| listening | I am listening to jazz music. |
+| recording | a recording of jazz music |
+
+MuLiX encodes each recording once. Each set ranks the ten genres separately
+and its scores sum to one. The console compares accuracy and macro F1.
+In both output files, the top-level fields retain the baseline results.
+Look under `templates.song`, for example, for that set's ranked predictions
+in the JSONL file and its metrics and confusion matrix in the summary.
+Use `"caption_templates": {}` to run only the baseline.
+
+Each labeled run with at least one successful prediction also saves one
+confusion matrix PNG per set in `results/`, such as
+`<timestamp>.00-baseline.confusion.png` and `<timestamp>.01-song.confusion.png`.
+Rows show actual genres and columns show predictions. The orange outline
+marks correct predictions. All plots in a run share the same count scale.
+
+For prompt selection, compare templates on a validation split and reserve
+a separate test split for the final score.
+
+## Run GTZAN on the SSH server
+
+After pulling the plotting changes, run
+`python -m pip install -r /workspace/MULIX-eval/requirements-eval.txt`
+once in the server's evaluation environment.
+
+After connecting to the server, run these commands in Bash.
+
+```bash
+cd /workspace/MULIX-eval
+export PYTHONPATH="$PWD/.mulix-packages:$PYTHONPATH"
+python evaluate.py
+```
+
+Repeat the first two commands in each new SSH session. The export puts
+the project's `torchvision 0.23.0+cu128` ahead of the incompatible server
+version, avoiding the `operator torchvision::nms does not exist` error
+with `torch 2.8.0+cu128`. This assumes the compatible package is already
+installed in `.mulix-packages/` on the server.
 
 ## Update MuLiX from Hugging Face
 
@@ -94,6 +151,7 @@ latest version instead, omit `--revision` and its hash.
 
 ```powershell
 py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-eval.txt
 .\.venv\Scripts\python.exe -m pip install huggingface_hub==0.36.2
 .\.venv\Scripts\hf.exe download theodoredc/MuLiX-Text-Audio --revision 1c959b0054bb987c9875cc8c9415309a7186ecd3 --local-dir mulix
 .\.venv\Scripts\python.exe -m pip install -r mulix/requirements.txt

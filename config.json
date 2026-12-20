@@ -1,5 +1,11 @@
 {
   "dataset_path": "dataset",
+  "caption_templates": {
+    "song": "a {genre} song",
+    "track": "a {genre} track",
+    "listening": "I am listening to {genre} music.",
+    "recording": "a recording of {genre} music"
+  },
   "genre_prompts": {
     "blues": "blues music",
     "classical": "classical music",

@@ -1,5 +1,6 @@
 """Rank candidate descriptions for each audio file in the configured dataset."""
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,68 @@ def summarize(matrix):
     }
 
 
+def caption_sets(prompts, templates):
+    sets = {"baseline": prompts}
+    for name, template in templates.items():
+        if name == "baseline" or not isinstance(template, str) or "{genre}" not in template:
+            raise SystemExit(f"Invalid caption template {name!r}. Use {{genre}} and reserve baseline.")
+        sets[name] = {
+            genre: template.replace("{genre}", caption.strip().removesuffix(" music"))
+            for genre, caption in prompts.items()
+        }
+    return sets
+
+
+def rank_sets(predictions, sets):
+    # MuLiX sorts by cosine. Normalize each template over its own genres.
+    by_label = {item["label"]: item for item in predictions}
+    rankings = {}
+    for name, captions in sets.items():
+        items = sorted((by_label[c] for c in captions.values()),
+                       key=lambda item: item["cosine"], reverse=True)
+        total = sum(item["score"] for item in items)
+        rankings[name] = [dict(item, score=item["score"] / total) for item in items]
+    return rankings
+
+
+def save_confusion_plots(output, report):
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle
+
+    results = {"baseline": report, **report.get("templates", {})}
+    # Keep colors comparable across all templates in this run.
+    peak = max(max(row.values()) for result in results.values()
+               for row in result["confusion_matrix"].values())
+    for index, (name, metrics) in enumerate(results.items()):
+        matrix = metrics["confusion_matrix"]
+        genres = list(matrix)
+        labels = ["Hip-hop" if g == "hiphop" else g.title() for g in genres]
+        counts = [[matrix[g][p] for p in genres] for g in genres]
+        fig = Figure(figsize=(10, 9), layout="constrained")
+        ax = fig.subplots()
+        image = ax.imshow(counts, cmap="Blues", vmin=0, vmax=max(peak, 1))
+        fig.colorbar(image, ax=ax, shrink=0.78, label="Track count")
+        ax.set_xticks(range(len(labels)), labels, rotation=40, ha="right")
+        ax.set_yticks(range(len(labels)), labels)
+        ax.set_xlabel("Predicted genre", labelpad=12)
+        ax.set_ylabel("Actual genre", labelpad=12)
+        ax.set_title(f"MuLiX  /  {name}  •  {metrics['evaluated']} tracks\n"
+                     f"Accuracy {metrics['accuracy']:.2%}    Macro F1 {metrics['macro_f1']:.4f}",
+                     pad=16, fontsize=15)
+        for i, row in enumerate(counts):
+            ax.add_patch(Rectangle((i - .48, i - .48), .96, .96,
+                                   fill=False, edgecolor="#dc8400", linewidth=2))
+            for j, value in enumerate(row):
+                ax.text(j, i, str(value), ha="center", va="center",
+                        color="white" if value > peak * .56 else "#102943",
+                        weight="bold" if i == j else "normal")
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", name)
+        path = output.with_suffix(f".{index:02d}-{slug}.confusion.png")
+        fig.savefig(path, dpi=180)
+        fig.clear()
+        print(f"Saved {path}")
+
+
 def main():
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
     dataset = ROOT / Path(config["dataset_path"]).expanduser()
@@ -39,10 +102,17 @@ def main():
     ):
         raise SystemExit("Set nonempty genre prompts or labels in config.json.")
     if prompts:
-        genre_for = {caption: genre for genre, caption in prompts.items()}
-        if len(genre_for) != len(prompts):
-            raise SystemExit("Each genre needs a distinct prompt.")
-        matrix = {g: dict.fromkeys(prompts, 0) for g in prompts}
+        try:
+            import matplotlib
+        except ImportError:
+            raise SystemExit("Install plotting dependencies with python -m pip install -r requirements-eval.txt")
+        sets = caption_sets(prompts, config.get("caption_templates", {}))
+        labels = list(dict.fromkeys(c for captions in sets.values() for c in captions.values()))
+        matrices = {}
+        for name, captions in sets.items():
+            if len(set(captions.values())) != len(prompts):
+                raise SystemExit(f"Each genre needs a distinct prompt in {name}.")
+            matrices[name] = {g: dict.fromkeys(prompts, 0) for g in prompts}
     if not dataset.is_dir():
         raise SystemExit(f"Dataset directory missing: {dataset}")
     clips = sorted(p for p in dataset.rglob("*") if p.suffix.lower() in EXTENSIONS and p.is_file())
@@ -74,11 +144,20 @@ def main():
                 actual = clip.parent.name.lower()
                 row["actual"] = actual
             try:
-                row["predictions"] = model.classify(str(clip), labels)
+                predictions = model.classify(str(clip), labels)
                 if prompts:
-                    predicted = genre_for[row["predictions"][0]["label"]]
-                    row.update(predicted=predicted, correct=actual == predicted)
-                    matrix[actual][predicted] += 1
+                    rankings = rank_sets(predictions, sets)
+                    row["templates"] = {}
+                    for name, ranked in rankings.items():
+                        predicted = next(g for g, c in sets[name].items() if c == ranked[0]["label"])
+                        result = dict(predictions=ranked, predicted=predicted, correct=actual == predicted)
+                        if name == "baseline":
+                            row.update(result)
+                        else:
+                            row["templates"][name] = result
+                        matrices[name][actual][predicted] += 1
+                else:
+                    row["predictions"] = predictions
             except (RuntimeError, OSError, ValueError) as error:
                 row["error"] = str(error)
                 failures += 1
@@ -86,13 +165,16 @@ def main():
             print(f"[{index}/{len(clips)}]", clip.name, row.get("error") or
                   row.get("predicted") or row["predictions"][0]["label"])
     if prompts:
-        report = summarize(matrix)
+        report = summarize(matrices.pop("baseline"))
+        report["templates"] = {name: summarize(matrix) for name, matrix in matrices.items()}
         report.update(failed=failures, ignored=ignored, config=config)
         summary = output.with_suffix(".summary.json")
         summary.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(f"Metrics saved to {summary}")
         if report["evaluated"]:
-            print(f"Accuracy {report['accuracy']:.2%} | Macro F1 {report['macro_f1']:.4f}")
+            save_confusion_plots(output, report)
+            for name, metrics in [("baseline", report), *report["templates"].items()]:
+                print(f"{name:16} Accuracy {metrics['accuracy']:.2%} | Macro F1 {metrics['macro_f1']:.4f}")
     if failures:
         raise SystemExit(f"{failures} clips failed. See {output} for details.")
 
