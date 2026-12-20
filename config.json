@@ -1,0 +1,16 @@
+{
+  "dataset_path": "dataset",
+  "genre_prompts": {
+    "blues": "blues music",
+    "classical": "classical music",
+    "country": "country music",
+    "disco": "disco music",
+    "hiphop": "hip-hop music",
+    "jazz": "jazz music",
+    "metal": "heavy metal music",
+    "pop": "pop music",
+    "reggae": "reggae music",
+    "rock": "rock music"
+  },
+  "device": "cpu"
+}
