@@ -11,6 +11,7 @@ from statistics import mean
 from musicbench_stats import ROOT, attributes, load
 
 CAPTION_TOKENS = 256
+HIT_CUTOFFS = (10, 50)
 
 
 def caption_metadata():
@@ -69,7 +70,7 @@ def sources(path, tracks):
 
 def rank(scores, queries, candidates, expected, labels, output):
     """Rows are queries. All candidates with the same annotation are relevant."""
-    cutoffs = [k for k in (1, 5, 10) if k <= len(candidates)]
+    cutoffs = [k for k in (1, 5, 10, 50) if k <= len(candidates)]
     rows = []
     for query, target, similarities in zip(queries, expected, scores, strict=True):
         order = sorted(range(len(candidates)), key=lambda i: -similarities[i])
@@ -77,7 +78,8 @@ def rank(scores, queries, candidates, expected, labels, output):
         metrics = {"mAP": mean(j / r for j, r in enumerate(hits, 1)),
                    "MRR": 1 / hits[0]}
         for k in cutoffs:
-            metrics[f"hit@{k}"] = int(hits[0] <= k)
+            if k in HIT_CUTOFFS:
+                metrics[f"hit@{k}"] = int(hits[0] <= k)
             metrics[f"recall@{k}"] = sum(r <= k for r in hits) / len(hits)
         rows.append(metrics)
         record = {"query": query, "target": target, "relevant": len(hits),
@@ -121,8 +123,12 @@ def evaluate(model, audio, tracks, prompts, folder):
             with (folder / f"{field}.{direction}.jsonl").open("w", encoding="utf-8") as out:
                 metrics = rank(matrix.tolist(), queries, candidates, expected, targets, out)
             stats[direction] = metrics
+            hit_rates = "".join(
+                f"  Hit@{k} {metrics[f'hit@{k}']:.2%}"
+                for k in HIT_CUTOFFS if f"hit@{k}" in metrics
+            )
             print(f"{field:20} {direction}  mAP {metrics['mAP']:.4f}  "
-                  f"MRR {metrics['MRR']:.4f}  Hit@1 {metrics['hit@1']:.2%}")
+                  f"MRR {metrics['MRR']:.4f}{hit_rates}")
     return results
 
 

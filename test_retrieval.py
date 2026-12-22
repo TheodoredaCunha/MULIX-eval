@@ -22,7 +22,7 @@ class RetrievalTests(unittest.TestCase):
         output = io.StringIO()
         metrics = rank([[.8, .7, .9]], ["major"], ["a", "b", "c"],
                        ["major"], ["minor", "major", "major"], output)
-        self.assertEqual(metrics["hit@1"], 1)
+        self.assertNotIn("hit@10", metrics)
         self.assertEqual(metrics["recall@1"], .5)
         self.assertAlmostEqual(metrics["mAP"], (1 + 2 / 3) / 2)
         self.assertEqual(json.loads(output.getvalue())["top10"][0]["candidate"], "c")
@@ -32,8 +32,17 @@ class RetrievalTests(unittest.TestCase):
                        ["major", "minor"], ["major", "minor"], io.StringIO())
         self.assertEqual(metrics["MRR"], .75)
         self.assertEqual(metrics["mAP"], .75)
-        self.assertEqual(metrics["hit@1"], .5)
+        self.assertEqual(metrics["recall@1"], .5)
         self.assertNotIn("recall@5", metrics)
+
+    def test_hit_cutoffs_include_boundary_ranks(self):
+        candidates = list(range(1, 52))
+        targets = [10, 11, 50, 51]
+        scores = [[-i for i in candidates] for _ in targets]
+        metrics = rank(scores, targets, candidates, targets, candidates, io.StringIO())
+        self.assertEqual(metrics["hit@10"], .25)
+        self.assertEqual(metrics["hit@50"], .75)
+        self.assertNotIn("hit@1", metrics)
 
 
 if __name__ == "__main__":

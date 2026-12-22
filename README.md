@@ -68,7 +68,8 @@ files, including the longer B captions. No attribute prompts are added.
 Compare `metrics.main_caption_A` and `metrics.main_caption_B` in
 `results/musicbench_captions_<timestamp>/summary.json`. Each contains
 `text_to_audio` and `audio_to_text` scores. With one positive per query,
-Recall@K equals Hit@K and mAP equals MRR. Four JSONL files record the
+Recall@K equals Hit@K and mAP equals MRR. The console and summary report
+Hit@10 and Hit@50 using the full ranking. Four JSONL files record the
 paired location, first correct rank and top ten matches per query.
 
 ## MusicBench attribute retrieval
@@ -112,7 +113,8 @@ Metrics average equally across queries within a task. **mAP** averages precision
 at each relevant rank. **MRR** averages the reciprocal first relevant rank.
 **Hit@K** measures whether any relevant result was retrieved, while
 **Recall@K** measures the fraction of all relevant results retrieved.
-K is 1, 5 or 10 when the candidate pool is large enough.
+Hit rates use K = 10 and 50. Recall uses K = 1, 5, 10 and 50.
+Cutoffs larger than the candidate pool are omitted.
 
 ## GTZAN genre classification
 
