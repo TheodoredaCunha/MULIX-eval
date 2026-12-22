@@ -32,6 +32,18 @@ def caption_metadata():
     return tracks
 
 
+def chord_prompt_metadata():
+    tracks = {}
+    for split in "AB":
+        for row in load(ROOT / f"MusicBench_test_{split}.json"):
+            location = row["location"]
+            prompt = (row.get("prompt_ch") or "").strip()
+            values = {"prompt_ch": prompt or None}
+            if tracks.setdefault(location, values) != values:
+                raise ValueError(f"Conflicting prompt_ch for {location}")
+    return tracks
+
+
 def metadata():
     tracks = {}
     for split in "AB":
@@ -127,7 +139,7 @@ def evaluate(model, audio, tracks, prompts, folder):
         stats = results[field] = {"excluded_missing_label": len(audio) - len(paths)}
         if not paths:
             continue
-        text = torch.cat([model.encode_text(texts[i:i+32], captions)
+        text = torch.cat([model.encode_text(texts[i:i+32], captions or field == "prompt_ch")
                           for i in range(0, len(texts), 32)])
         clips = torch.cat([audio[p] for p in paths])
         scores = (normalize(text) @ normalize(clips).T).cpu()
@@ -151,8 +163,8 @@ def evaluate(model, audio, tracks, prompts, folder):
 
 def main(encoder_class=MulixEncoder):
     parser = argparse.ArgumentParser(description=f"MusicBench retrieval with {encoder_class.name}")
-    parser.add_argument("--task", choices=("captions", "attributes"), default="captions",
-                        help="Compare main captions A and B (default) or musical attributes")
+    parser.add_argument("--task", choices=("prompt_ch", "captions", "attributes"), default="prompt_ch",
+                        help="Retrieve chord prompts (default), main captions or musical attributes")
     parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
     parser.add_argument("--device", help="Override config device, e.g. cpu or cuda")
     parser.add_argument("--allow-partial", action="store_true", help="Score incomplete audio coverage")
@@ -160,7 +172,16 @@ def main(encoder_class=MulixEncoder):
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
     path = args.dataset or ROOT / config["dataset_path"]
     device = args.device or config["device"]
-    if args.task == "captions":
+    excluded = []
+    if args.task == "prompt_ch":
+        tracks = chord_prompt_metadata()
+        excluded = sorted(p for p, row in tracks.items() if not row["prompt_ch"])
+        tracks = {p: row for p, row in tracks.items() if row["prompt_ch"]}
+        if not tracks:
+            raise SystemExit("No nonempty prompt_ch values in MusicBench metadata.")
+        prompts = {"prompt_ch": "{value}"}
+        print(f"Using {len(tracks)} tracks, excluding {len(excluded)} blank chord prompts.")
+    elif args.task == "captions":
         tracks = caption_metadata()
         prompts = {"main_caption_A": None, "main_caption_B": None}
     else:
@@ -191,7 +212,10 @@ def main(encoder_class=MulixEncoder):
         results = evaluate(model, audio, tracks, prompts, folder)
     report = {"source": str(path), "device": device, "tracks": len(audio),
               "model": model.name, "missing_audio": missing, "task": args.task, "metrics": results}
-    if args.task == "captions":
+    if args.task == "prompt_ch":
+        results["prompt_ch"]["excluded_missing_label"] = len(excluded)
+        report["excluded_blank_prompts"] = excluded
+    if args.task in ("captions", "prompt_ch"):
         report["max_text_tokens"] = CAPTION_TOKENS
     else:
         report["prompts"] = prompts

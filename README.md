@@ -52,7 +52,7 @@ averaging of normalized embeddings. This avoids random cropping. Both
 evaluators use the same recording IDs, relevance rules and cosine ranking.
 Compare the same task and split with identical audio coverage.
 
-CLAP writes its summary and per-query rankings to
+For the optional caption and attribute tasks, CLAP writes results to
 `results/musicbench_clap_captions_<timestamp>/` or
 `results/musicbench_clap_attributes_<timestamp>/`. Omit `--clap` to run MuLiX.
 
@@ -77,12 +77,31 @@ Missing labels are excluded from their frequency counts. A singleton label
 matches just one track. For labels shared by several tracks, attribute
 retrieval can have multiple correct matches.
 
-## MusicBench main-caption retrieval (default)
+## MusicBench chord prompt retrieval (default)
+
+```bash
+bash run_retrieval.sh          # MuLiX
+bash run_retrieval.sh --clap   # CLAP
+```
+
+Both evaluators use the original `prompt_ch` text with surrounding whitespace
+removed. A and B agree on all 400 locations, so each recording is used once.
+The 22 blank prompts are skipped before audio loading. Text-to-audio ranks
+378 tracks for each of 361 distinct prompts. All recordings sharing the exact
+prompt are relevant. Audio-to-text ranks the 361 prompts for each track.
+Different wordings of the same chord sequence count as separate prompts.
+
+Results go to `results/musicbench_prompt_ch_<timestamp>/` for MuLiX and
+`results/musicbench_clap_prompt_ch_<timestamp>/` for CLAP. The summary
+records excluded locations, Hit@10, Hit@50, recall, mAP and MRR.
+
+## MusicBench main-caption retrieval
 
 Place the MusicBench tar archive in `dataset/` and run
 
 ```bash
-bash run_retrieval.sh
+bash run_retrieval.sh --task captions
+# For CLAP use bash run_retrieval.sh --clap --task captions
 # Or directly with an installed MuLiX environment
 python evaluate_retrieval.py --task captions
 ```

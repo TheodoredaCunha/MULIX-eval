@@ -4,10 +4,21 @@ import unittest
 
 from unittest.mock import patch
 
-from evaluate_retrieval import caption_metadata, rank
+from evaluate_retrieval import caption_metadata, chord_prompt_metadata, rank
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_chord_prompts_merge_splits_and_preserve_text(self):
+        rows = [{"location": "x", "prompt_ch": "The chord sequence is C."},
+                {"location": "y", "prompt_ch": " "}]
+        with patch("evaluate_retrieval.load", side_effect=[rows, rows[::-1]]):
+            tracks = chord_prompt_metadata()
+        self.assertEqual(tracks, {"x": {"prompt_ch": "The chord sequence is C."},
+                                  "y": {"prompt_ch": None}})
+        with patch("evaluate_retrieval.load", side_effect=[rows, [{"location": "x", "prompt_ch": "D"}]]):
+            with self.assertRaises(ValueError):
+                chord_prompt_metadata()
+
     def test_caption_pairs_follow_location(self):
         a = [{"location": p, "main_caption": "A " + p} for p in ("x", "y")]
         b = [{"location": p, "main_caption": "B " + p} for p in ("y", "x")]
