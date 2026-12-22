@@ -21,6 +21,49 @@ Missing labels are excluded from their frequency counts. A singleton label
 matches just one track. For labels shared by several tracks, attribute
 retrieval can have multiple correct matches.
 
+## MusicBench attribute retrieval
+
+Use the MuLiX installation below with the full-track classifier. Put one
+MusicBench tar archive inside `dataset/` or supply an extracted directory.
+WAV basenames must match the JSON locations. Wrapper directories are fine.
+On the SSH server, use the same `PYTHONPATH` setup as for GTZAN.
+
+```bash
+python evaluate_retrieval.py
+# Example with explicit overrides
+python evaluate_retrieval.py --dataset dataset/musicbench.tar.gz --device cpu
+```
+
+The evaluator streams archive members without extracting files. It checks
+A and B for conflicting annotations and encodes each shared recording once.
+It requires all 400 tracks by default. Use `--allow-partial` for smoke tests
+only, since a smaller candidate pool changes the scores.
+
+Edit `musicbench_prompts` in `config.json` to change the text queries.
+Each prompt describes one attribute only. Full captions are unused.
+
+| Attribute | Example value | Distinct texts | Labeled tracks |
+| --- | --- | ---: | ---: |
+| Key including mode | Bb major | 24 | 400 |
+| Mode | major | 2 | 400 |
+| Exact BPM | 166 | 119 | 400 |
+| Beats per bar | 3 | 3 | 400 |
+| Ordered chord progression | Ebm → Bm7 → Ebm → F#m | 353 | 378 |
+
+Chord text uses a vertical bar between successive chords. Matching preserves
+spelling, order and repetitions. Each field is scored separately by cosine
+similarity. For text-to-audio, every track with the exact value is relevant.
+For audio-to-text, each clip retrieves one correct text among distinct values.
+Tied scores retain sorted candidate order.
+
+Each run writes `results/musicbench_<timestamp>/summary.json` and a JSONL
+file per attribute and direction with the top ten matches per query.
+Metrics average equally across queries within a task. **mAP** averages precision
+at each relevant rank. **MRR** averages the reciprocal first relevant rank.
+**Hit@K** measures whether any relevant result was retrieved, while
+**Recall@K** measures the fraction of all relevant results retrieved.
+K is 1, 5 or 10 when the candidate pool is large enough.
+
 ## GTZAN genre classification
 
 Install the plotting dependency once in your evaluation environment.

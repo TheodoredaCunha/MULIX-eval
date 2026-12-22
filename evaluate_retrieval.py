@@ -1,0 +1,148 @@
+"""Bidirectional MusicBench retrieval using MuLiX cosine similarity."""
+import argparse
+import io
+import json
+import sys
+import tarfile
+from datetime import datetime
+from pathlib import Path
+from statistics import mean
+
+from musicbench_stats import ROOT, attributes, load
+
+
+def metadata():
+    tracks = {}
+    for split in "AB":
+        for row in load(ROOT / f"MusicBench_test_{split}.json"):
+            location = row["location"]
+            values = attributes(row)
+            if tracks.setdefault(location, values) != values:
+                raise ValueError(f"Conflicting annotations for {location}")
+    return tracks
+
+
+def sources(path, tracks):
+    # Match MusicBench filenames even when the archive has a wrapper directory.
+    names = {Path(location).name: location for location in tracks}
+    if len(names) != len(tracks):
+        raise ValueError("Ambiguous filenames in MusicBench metadata")
+    if path.is_file():
+        archives = [path]
+    else:
+        archives = [p for p in path.glob("*") if p.is_file() and
+                    p.name.lower().endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))]
+    if len(archives) > 1:
+        raise SystemExit("Multiple archives found. Select one with --dataset PATH.")
+    if archives:
+        with tarfile.open(archives[0], "r|*") as archive:
+            for member in archive:
+                name = Path(member.name).name
+                if member.isfile() and name in names:
+                    with archive.extractfile(member) as stream:
+                        yield names[name], io.BytesIO(stream.read())
+    else:
+        for file in path.rglob("*"):
+            if file.name in names and file.is_file():
+                yield names[file.name], str(file)
+
+
+def rank(scores, queries, candidates, expected, labels, output):
+    """Rows are queries. All candidates with the same annotation are relevant."""
+    cutoffs = [k for k in (1, 5, 10) if k <= len(candidates)]
+    rows = []
+    for query, target, similarities in zip(queries, expected, scores, strict=True):
+        order = sorted(range(len(candidates)), key=lambda i: -similarities[i])
+        hits = [r for r, i in enumerate(order, 1) if labels[i] == target]
+        metrics = {"mAP": mean(j / r for j, r in enumerate(hits, 1)),
+                   "MRR": 1 / hits[0]}
+        for k in cutoffs:
+            metrics[f"hit@{k}"] = int(hits[0] <= k)
+            metrics[f"recall@{k}"] = sum(r <= k for r in hits) / len(hits)
+        rows.append(metrics)
+        record = {"query": query, "target": target, "relevant": len(hits),
+                  "first_rank": hits[0], "average_precision": metrics["mAP"],
+                  "top10": [{"candidate": candidates[i], "cosine": similarities[i],
+                             "relevant": labels[i] == target} for i in order[:10]]}
+        print(json.dumps(record, ensure_ascii=False), file=output)
+    return {"queries": len(rows), "candidates": len(candidates),
+            **{key: mean(row[key] for row in rows) for key in rows[0]}}
+
+
+def evaluate(model, audio, tracks, prompts, folder):
+    import torch
+    from torch.nn.functional import normalize
+
+    results = {}
+    for field, template in prompts.items():
+        paths = sorted(p for p in audio if tracks[p][field] is not None)
+        values = [tracks[p][field] for p in paths]
+        labels = sorted(set(values))
+        texts = [template.replace("{value}", v) for v in labels]
+        stats = results[field] = {"excluded_missing_label": len(audio) - len(paths)}
+        if not paths:
+            continue
+        encoder = model.model
+        text = torch.cat([encoder.text_projection(encoder.text_encoder(texts[i:i+32]))
+                          for i in range(0, len(texts), 32)])
+        clips = torch.cat([audio[p] for p in paths])
+        scores = (normalize(text) @ normalize(clips).T).cpu()
+        if not torch.isfinite(scores).all():
+            raise ValueError(f"Non-finite similarities for {field}")
+        for direction, matrix, queries, candidates, expected, targets in (
+            ("text_to_audio", scores, texts, paths, labels, values),
+            ("audio_to_text", scores.T, paths, texts, values, labels),
+        ):
+            with (folder / f"{field}.{direction}.jsonl").open("w", encoding="utf-8") as out:
+                metrics = rank(matrix.tolist(), queries, candidates, expected, targets, out)
+            stats[direction] = metrics
+            print(f"{field:20} {direction}  mAP {metrics['mAP']:.4f}  "
+                  f"MRR {metrics['MRR']:.4f}  Hit@1 {metrics['hit@1']:.2%}")
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
+    parser.add_argument("--device", help="Override config device, e.g. cpu or cuda")
+    parser.add_argument("--allow-partial", action="store_true", help="Score incomplete audio coverage")
+    args = parser.parse_args()
+    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    path = args.dataset or ROOT / config["dataset_path"]
+    device = args.device or config["device"]
+    prompts = config["musicbench_prompts"]
+    if set(prompts) != set(attributes({})) or any("{value}" not in t for t in prompts.values()):
+        raise SystemExit("Provide all five musicbench_prompts with a {value} placeholder.")
+    tracks = metadata()
+    audio = {}
+    for location, source in sources(path, tracks):
+        if location in audio:
+            raise SystemExit(f"Duplicate audio file: {location}")
+        if not audio:
+            sys.path.insert(0, str(ROOT / "mulix"))
+            import torch
+            from classify import MuLiX
+
+            model = MuLiX(device=device)
+        with torch.inference_mode():
+            audio[location] = model._encode_track(source)
+        if len(audio) % 20 == 0:
+            print(f"Encoded {len(audio)}/{len(tracks)} tracks", flush=True)
+    missing = sorted(tracks.keys() - audio.keys())
+    if not audio:
+        raise SystemExit(f"No matching MusicBench audio in {path}. Add the tar archive or use --dataset.")
+    if missing and not args.allow_partial:
+        raise SystemExit(f"Missing {len(missing)} tracks including {missing[0]}. "
+                         "Use --allow-partial only for a subset test.")
+    folder = ROOT / "results" / f"musicbench_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder.mkdir(parents=True)
+    with torch.inference_mode():
+        results = evaluate(model, audio, tracks, prompts, folder)
+    report = {"source": str(path), "device": device, "tracks": len(audio),
+              "missing_audio": missing, "prompts": prompts, "metrics": results}
+    (folder / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"Saved results to {folder}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,12 @@
 {
   "dataset_path": "dataset",
+  "musicbench_prompts": {
+    "key": "The key is {value}.",
+    "mode": "This music is in a {value} key.",
+    "bpm": "The tempo is {value} BPM.",
+    "beats_per_bar": "There are {value} beats per bar.",
+    "chord_progression": "The chord progression is {value}."
+  },
   "caption_templates": {
     "song": "a {genre} song",
     "track": "a {genre} track",
