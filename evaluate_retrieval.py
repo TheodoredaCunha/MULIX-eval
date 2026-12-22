@@ -10,6 +10,26 @@ from statistics import mean
 
 from musicbench_stats import ROOT, attributes, load
 
+CAPTION_TOKENS = 256
+
+
+def caption_metadata():
+    tracks = {}
+    for split in "AB":
+        field = f"main_caption_{split}"
+        for row in load(ROOT / f"MusicBench_test_{split}.json"):
+            location = row["location"]
+            caption = row.get("main_caption")
+            if not isinstance(caption, str) or not caption.strip():
+                raise ValueError(f"Missing {field} for {location}")
+            pair = tracks.setdefault(location, {})
+            if field in pair:
+                raise ValueError(f"Duplicate location in {split}: {location}")
+            pair[field] = caption
+    if not tracks or any(len(pair) != 2 for pair in tracks.values()):
+        raise ValueError("Caption comparison requires matching locations in A and B")
+    return tracks
+
 
 def metadata():
     tracks = {}
@@ -76,14 +96,19 @@ def evaluate(model, audio, tracks, prompts, folder):
     results = {}
     for field, template in prompts.items():
         paths = sorted(p for p in audio if tracks[p][field] is not None)
-        values = [tracks[p][field] for p in paths]
+        # In caption mode each text belongs to its source recording. Keep the
+        # location as the relevance ID in both directions, independent of row order.
+        captions = template is None
+        values = paths if captions else [tracks[p][field] for p in paths]
         labels = sorted(set(values))
-        texts = [template.replace("{value}", v) for v in labels]
+        texts = ([tracks[p][field] for p in labels] if captions else
+                 [template.replace("{value}", v) for v in labels])
         stats = results[field] = {"excluded_missing_label": len(audio) - len(paths)}
         if not paths:
             continue
         encoder = model.model
-        text = torch.cat([encoder.text_projection(encoder.text_encoder(texts[i:i+32]))
+        options = {"max_length": CAPTION_TOKENS} if captions else {}
+        text = torch.cat([encoder.text_projection(encoder.text_encoder(texts[i:i+32], **options))
                           for i in range(0, len(texts), 32)])
         clips = torch.cat([audio[p] for p in paths])
         scores = (normalize(text) @ normalize(clips).T).cpu()
@@ -103,6 +128,8 @@ def evaluate(model, audio, tracks, prompts, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", choices=("captions", "attributes"), default="captions",
+                        help="Compare main captions A and B (default) or musical attributes")
     parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
     parser.add_argument("--device", help="Override config device, e.g. cpu or cuda")
     parser.add_argument("--allow-partial", action="store_true", help="Score incomplete audio coverage")
@@ -110,10 +137,14 @@ def main():
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
     path = args.dataset or ROOT / config["dataset_path"]
     device = args.device or config["device"]
-    prompts = config["musicbench_prompts"]
-    if set(prompts) != set(attributes({})) or any("{value}" not in t for t in prompts.values()):
-        raise SystemExit("Provide all five musicbench_prompts with a {value} placeholder.")
-    tracks = metadata()
+    if args.task == "captions":
+        tracks = caption_metadata()
+        prompts = {"main_caption_A": None, "main_caption_B": None}
+    else:
+        prompts = config["musicbench_prompts"]
+        if set(prompts) != set(attributes({})) or any("{value}" not in t for t in prompts.values()):
+            raise SystemExit("Provide all five musicbench_prompts with a {value} placeholder.")
+        tracks = metadata()
     audio = {}
     for location, source in sources(path, tracks):
         if location in audio:
@@ -134,12 +165,16 @@ def main():
     if missing and not args.allow_partial:
         raise SystemExit(f"Missing {len(missing)} tracks including {missing[0]}. "
                          "Use --allow-partial only for a subset test.")
-    folder = ROOT / "results" / f"musicbench_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder = ROOT / "results" / f"musicbench_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
     folder.mkdir(parents=True)
     with torch.inference_mode():
         results = evaluate(model, audio, tracks, prompts, folder)
     report = {"source": str(path), "device": device, "tracks": len(audio),
-              "missing_audio": missing, "prompts": prompts, "metrics": results}
+              "missing_audio": missing, "task": args.task, "metrics": results}
+    if args.task == "captions":
+        report["max_text_tokens"] = CAPTION_TOKENS
+    else:
+        report["prompts"] = prompts
     (folder / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Saved results to {folder}")
 

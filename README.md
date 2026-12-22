@@ -48,17 +48,40 @@ Missing labels are excluded from their frequency counts. A singleton label
 matches just one track. For labels shared by several tracks, attribute
 retrieval can have multiple correct matches.
 
+## MusicBench main-caption retrieval (default)
+
+Place the MusicBench tar archive in `dataset/` and run
+
+```bash
+bash run_retrieval.sh
+# Or directly with an installed MuLiX environment
+python evaluate_retrieval.py --task captions
+```
+
+Each recording is encoded once. Test A and B are scored separately, each
+with 400 recordings and 400 original `main_caption` strings. The evaluator
+matches by `location`, so JSON line order has no effect. Each caption has
+one correct recording and each recording has one correct caption per split.
+MuLiX adds its usual text prefix. The caption token limit is 256 to fit both
+files, including the longer B captions. No attribute prompts are added.
+
+Compare `metrics.main_caption_A` and `metrics.main_caption_B` in
+`results/musicbench_captions_<timestamp>/summary.json`. Each contains
+`text_to_audio` and `audio_to_text` scores. With one positive per query,
+Recall@K equals Hit@K and mAP equals MRR. Four JSONL files record the
+paired location, first correct rank and top ten matches per query.
+
 ## MusicBench attribute retrieval
 
 Use the MuLiX installation below with the full-track classifier. Put one
 MusicBench tar archive inside `dataset/` or supply an extracted directory.
 WAV basenames must match the JSON locations. Wrapper directories are fine.
-On the SSH server, use `bash run_retrieval.sh` as described above.
+On the SSH server, use `bash run_retrieval.sh --task attributes`.
 
 ```bash
-python evaluate_retrieval.py
+python evaluate_retrieval.py --task attributes
 # Example with explicit overrides
-python evaluate_retrieval.py --dataset dataset/musicbench.tar.gz --device cpu
+python evaluate_retrieval.py --task attributes --dataset dataset/musicbench.tar.gz --device cpu
 ```
 
 The evaluator streams archive members without extracting files. It checks
@@ -83,7 +106,7 @@ similarity. For text-to-audio, every track with the exact value is relevant.
 For audio-to-text, each clip retrieves one correct text among distinct values.
 Tied scores retain sorted candidate order.
 
-Each run writes `results/musicbench_<timestamp>/summary.json` and a JSONL
+Each attribute run writes `results/musicbench_attributes_<timestamp>/summary.json` and a JSONL
 file per attribute and direction with the top ten matches per query.
 Metrics average equally across queries within a task. **mAP** averages precision
 at each relevant rank. **MRR** averages the reciprocal first relevant rank.
