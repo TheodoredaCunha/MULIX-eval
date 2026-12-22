@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import tarfile
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from statistics import mean
@@ -12,11 +13,32 @@ from musicbench_stats import ROOT, attributes, load
 
 CAPTION_TOKENS = 256
 HIT_CUTOFFS = (10, 50)
+TASKS = {
+    "combined": "Chord prompt retrieval and weighted key classification",
+    "prompt_ch": "Original MusicBench chord prompts",
+    "key": "Weighted key classification only",
+    "captions": "Main captions A and B, scored separately",
+    "main_caption_A": "Main captions from test A only",
+    "main_caption_B": "Main captions from test B only",
+    "attributes": "All five generated attribute prompts",
+    "key_retrieval": "Key retrieval using generated prompts",
+    "mode": "Major/minor mode retrieval",
+    "bpm": "Exact BPM retrieval",
+    "beats_per_bar": "Beats per bar retrieval",
+    "chord_progression": "Chord retrieval using generated prompts",
+}
 
 
-def caption_metadata():
+def select_task(config, override=None):
+    task = override if override is not None else config.get("retrieval_task", "combined")
+    if not isinstance(task, str) or task not in TASKS:
+        raise SystemExit(f"Invalid retrieval_task {task!r}. Choose from: {', '.join(TASKS)}")
+    return task
+
+
+def caption_metadata(splits="AB"):
     tracks = {}
-    for split in "AB":
+    for split in splits:
         field = f"main_caption_{split}"
         for row in load(ROOT / f"MusicBench_test_{split}.json"):
             location = row["location"]
@@ -27,7 +49,7 @@ def caption_metadata():
             if field in pair:
                 raise ValueError(f"Duplicate location in {split}: {location}")
             pair[field] = caption
-    if not tracks or any(len(pair) != 2 for pair in tracks.values()):
+    if not tracks or any(len(pair) != len(splits) for pair in tracks.values()):
         raise ValueError("Caption comparison requires matching locations in A and B")
     return tracks
 
@@ -104,9 +126,6 @@ def rank(scores, queries, candidates, expected, labels, output):
 
 
 class MulixEncoder:
-    name = "mulix"
-    prefix = "musicbench"
-
     def __init__(self, device):
         sys.path.insert(0, str(ROOT / "mulix"))
         from classify import MuLiX
@@ -161,33 +180,111 @@ def evaluate(model, audio, tracks, prompts, folder):
     return results
 
 
-def main(encoder_class=MulixEncoder):
-    parser = argparse.ArgumentParser(description=f"MusicBench retrieval with {encoder_class.name}")
-    parser.add_argument("--task", choices=("prompt_ch", "captions", "attributes"), default="prompt_ch",
-                        help="Retrieve chord prompts (default), main captions or musical attributes")
+KEY_WEIGHTS = {"exact": 1.0, "fifth": 0.5, "relative": 0.3, "parallel": 0.2, "other": 0.0}
+TONICS = "C C# D Eb E F F# G Ab A Bb B".split()
+
+
+def parse_key(label):
+    note, mode = label.split()
+    base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+    if mode not in ("major", "minor"):
+        raise ValueError(f"Unknown mode: {mode}")
+    return (base[note[0]] + {"": 0, "#": 1, "b": -1}[note[1:]]) % 12, mode
+
+
+def key_relation(reference, prediction):
+    ref, mode = parse_key(reference)
+    pred, predicted_mode = parse_key(prediction)
+    delta = (pred - ref) % 12
+    if mode == predicted_mode:
+        if delta == 0:
+            return "exact"
+        return "fifth" if delta in (5, 7) else "other"
+    if delta == 0:
+        return "parallel"
+    return "relative" if delta == (9 if mode == "major" else 3) else "other"
+
+
+def classify_keys(model, audio, keys, template, folder):
+    import torch
+    from torch.nn.functional import normalize
+
+    labels = [f"{note} {mode}" for note in TONICS for mode in ("major", "minor")]
+    texts = [template.replace("{value}", key) for key in labels]
+    paths = sorted(p for p in audio if keys[p]["key"])
+    if not paths:
+        raise ValueError("No labeled tracks for key classification")
+    text = normalize(model.encode_text(texts, False))
+    clips = normalize(torch.cat([audio[p] for p in paths]))
+    scores = (clips @ text.T).cpu()
+    if not torch.isfinite(scores).all():
+        raise ValueError("Non-finite key classification scores")
+    counts = Counter()
+    with (folder / "key_classification.jsonl").open("w", encoding="utf-8") as out:
+        for path, row in zip(paths, scores):
+            actual = keys[path]["key"]
+            predicted = labels[row.argmax().item()]
+            relation = key_relation(actual, predicted)
+            counts[relation] += 1
+            print(json.dumps(dict(location=path, actual=actual, predicted=predicted,
+                                  cosine=row.max().item(), relation=relation,
+                                  credit=KEY_WEIGHTS[relation])), file=out)
+    n = len(paths)
+    weighted = sum(counts[k] * w for k, w in KEY_WEIGHTS.items()) / n
+    print(f"Key classification  Accuracy {counts['exact']/n:.2%}  Weighted accuracy {weighted:.2%}")
+    return {"evaluated": n, "excluded_missing_label": len(audio) - n,
+            "accuracy": counts["exact"] / n, "weighted_accuracy": weighted,
+            "counts": {k: counts[k] for k in KEY_WEIGHTS}, "weights": KEY_WEIGHTS,
+            "allow_descending_fifths": True, "template": template, "labels": labels}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="MusicBench retrieval with MuLiX")
+    parser.add_argument("--task", choices=TASKS, help="Override retrieval_task in config.json")
+    parser.add_argument("--list-tasks", action="store_true", help="Show task names and exit")
     parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
     parser.add_argument("--device", help="Override config device, e.g. cpu or cuda")
     parser.add_argument("--allow-partial", action="store_true", help="Score incomplete audio coverage")
     args = parser.parse_args()
+    if args.list_tasks:
+        for name, description in TASKS.items():
+            print(f"{name:20} {description}")
+        return
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    args.task = select_task(config, args.task)
+    print(f"Task: {args.task} — {TASKS[args.task]}")
     path = args.dataset or ROOT / config["dataset_path"]
     device = args.device or config["device"]
     excluded = []
-    if args.task == "prompt_ch":
+    if args.task in ("combined", "key"):
+        keys = metadata()
+        key_template = config["musicbench_prompts"]["key"]
+        if "{value}" not in key_template:
+            raise SystemExit("The key prompt needs a {value} placeholder.")
+    if args.task == "key":
+        tracks, prompts = keys, {}
+    elif args.task in ("combined", "prompt_ch"):
         tracks = chord_prompt_metadata()
         excluded = sorted(p for p, row in tracks.items() if not row["prompt_ch"])
-        tracks = {p: row for p, row in tracks.items() if row["prompt_ch"]}
-        if not tracks:
+        if len(excluded) == len(tracks):
             raise SystemExit("No nonempty prompt_ch values in MusicBench metadata.")
+        if args.task == "prompt_ch":
+            tracks = {p: row for p, row in tracks.items() if row["prompt_ch"]}
         prompts = {"prompt_ch": "{value}"}
-        print(f"Using {len(tracks)} tracks, excluding {len(excluded)} blank chord prompts.")
-    elif args.task == "captions":
-        tracks = caption_metadata()
-        prompts = {"main_caption_A": None, "main_caption_B": None}
+        print(f"Excluding {len(excluded)} blank prompts from chord retrieval.")
+    elif args.task in ("captions", "main_caption_A", "main_caption_B"):
+        splits = "AB" if args.task == "captions" else args.task[-1]
+        tracks = caption_metadata(splits)
+        prompts = {f"main_caption_{split}": None for split in splits}
     else:
-        prompts = config["musicbench_prompts"]
-        if set(prompts) != set(attributes({})) or any("{value}" not in t for t in prompts.values()):
-            raise SystemExit("Provide all five musicbench_prompts with a {value} placeholder.")
+        field = "key" if args.task == "key_retrieval" else args.task
+        fields = attributes({}) if args.task == "attributes" else [field]
+        prompts = {}
+        for name in fields:
+            template = config["musicbench_prompts"].get(name)
+            if not isinstance(template, str) or "{value}" not in template:
+                raise SystemExit(f"Set musicbench_prompts.{name} with a {{value}} placeholder.")
+            prompts[name] = template
         tracks = metadata()
     audio = {}
     for location, source in sources(path, tracks):
@@ -195,7 +292,7 @@ def main(encoder_class=MulixEncoder):
             raise SystemExit(f"Duplicate audio file: {location}")
         if not audio:
             import torch
-            model = encoder_class(device=device)
+            model = MulixEncoder(device=device)
         with torch.inference_mode():
             audio[location] = model.encode_audio(source)
         if len(audio) % 20 == 0:
@@ -206,16 +303,18 @@ def main(encoder_class=MulixEncoder):
     if missing and not args.allow_partial:
         raise SystemExit(f"Missing {len(missing)} tracks including {missing[0]}. "
                          "Use --allow-partial only for a subset test.")
-    folder = ROOT / "results" / f"{model.prefix}_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder = ROOT / "results" / f"musicbench_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
     folder.mkdir(parents=True)
     with torch.inference_mode():
         results = evaluate(model, audio, tracks, prompts, folder)
+        if args.task in ("combined", "key"):
+            results["key_classification"] = classify_keys(model, audio, keys, key_template, folder)
     report = {"source": str(path), "device": device, "tracks": len(audio),
-              "model": model.name, "missing_audio": missing, "task": args.task, "metrics": results}
-    if args.task == "prompt_ch":
+              "model": "mulix", "missing_audio": missing, "task": args.task, "metrics": results}
+    if args.task in ("combined", "prompt_ch"):
         results["prompt_ch"]["excluded_missing_label"] = len(excluded)
         report["excluded_blank_prompts"] = excluded
-    if args.task in ("captions", "prompt_ch"):
+    if args.task in ("captions", "main_caption_A", "main_caption_B", "prompt_ch", "combined"):
         report["max_text_tokens"] = CAPTION_TOKENS
     else:
         report["prompts"] = prompts

@@ -4,10 +4,37 @@ import unittest
 
 from unittest.mock import patch
 
-from evaluate_retrieval import caption_metadata, chord_prompt_metadata, rank
+from evaluate_retrieval import caption_metadata, chord_prompt_metadata, key_relation, rank, select_task
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_task_selection(self):
+        self.assertEqual(select_task({}), "combined")
+        config = {"retrieval_task": "bpm"}
+        self.assertEqual(select_task(config), "bpm")
+        self.assertEqual(select_task(config, "key"), "key")
+        with self.assertRaises(SystemExit):
+            select_task({"retrieval_task": "unknown"})
+
+    def test_single_caption_split(self):
+        with patch("evaluate_retrieval.load", return_value=[{"location": "x", "main_caption": "B"}]) as read:
+            self.assertEqual(caption_metadata("B"), {"x": {"main_caption_B": "B"}})
+            self.assertEqual(read.call_args.args[0].name, "MusicBench_test_B.json")
+
+    def test_key_relations(self):
+        for ref, pred, expected in [
+            ("C# major", "Db major", "exact"),
+            ("C major", "G major", "fifth"),
+            ("C minor", "F minor", "fifth"),
+            ("A minor", "C major", "relative"),
+            ("C major", "A minor", "relative"),
+            ("F major", "F minor", "parallel"),
+            ("C major", "G minor", "other"),
+            ("C minor", "A major", "other"),
+        ]:
+            with self.subTest(ref=ref, pred=pred):
+                self.assertEqual(key_relation(ref, pred), expected)
+
     def test_chord_prompts_merge_splits_and_preserve_text(self):
         rows = [{"location": "x", "prompt_ch": "The chord sequence is C."},
                 {"location": "y", "prompt_ch": " "}]

@@ -1,5 +1,6 @@
 {
   "dataset_path": "dataset",
+  "retrieval_task": "combined",
   "musicbench_prompts": {
     "key": "The key is {value}.",
     "mode": "This music is in a {value} key.",

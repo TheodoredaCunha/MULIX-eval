@@ -1,5 +1,25 @@
 # MuLiX audio evaluation
 
+## Choose a MusicBench task
+
+Set `"retrieval_task": "combined"` in the root `config.json` to any name
+below. Override it for a single run
+with `--task`. Use `python evaluate_retrieval.py --list-tasks` to list choices.
+
+| Task | Evaluation |
+| --- | --- |
+| `combined` | Original chord prompts and weighted key classification (default) |
+| `prompt_ch` | Original chord prompt retrieval |
+| `key` | Weighted key classification only |
+| `captions` | Main captions A and B, scored separately |
+| `main_caption_A`, `main_caption_B` | One main-caption split |
+| `attributes` | All five generated attribute retrieval tasks |
+| `key_retrieval`, `mode`, `bpm`, `beats_per_bar`, `chord_progression` | One generated attribute retrieval task |
+
+```bash
+bash run_retrieval.sh --task bpm
+```
+
 ## New SSH server
 
 On a fresh Vast.ai instance with Python 3.12 at `/venv/main/bin/python`,
@@ -27,35 +47,6 @@ for this run only. Other import errors are printed unchanged. Use
 `bash run_retrieval.sh --help` to check imports without starting evaluation.
 Set `MULIX_PYTHON` to an absolute interpreter path for a different environment.
 
-## Separate CLAP baseline
-
-Use the same MusicBench files as MuLiX. The CLAP entry point downloads
-[LAION CLAP HTSAT unfused](https://huggingface.co/laion/clap-htsat-unfused)
-on first use and records the pinned checkpoint revision in `summary.json`.
-It works without MuLiX weights. On the SSH server, run from the project root.
-
-```bash
-/venv/main/bin/python -m pip install -r requirements-clap.txt
-bash run_retrieval.sh --clap
-# Optional attribute benchmark
-bash run_retrieval.sh --clap --task attributes
-```
-
-For another environment, install the same requirements with its Python
-and run `python evaluate_clap.py --device cpu` or `--device cuda`.
-The same `--dataset` and `--allow-partial` flags apply to both evaluators.
-
-CLAP uses its own tokenizer on the original captions, with a 256-token
-limit. It mixes recordings to mono and resamples to 48 kHz. For long
-recordings it combines consecutive ten-second windows by duration-weighted
-averaging of normalized embeddings. This avoids random cropping. Both
-evaluators use the same recording IDs, relevance rules and cosine ranking.
-Compare the same task and split with identical audio coverage.
-
-For the optional caption and attribute tasks, CLAP writes results to
-`results/musicbench_clap_captions_<timestamp>/` or
-`results/musicbench_clap_attributes_<timestamp>/`. Omit `--clap` to run MuLiX.
-
 ## MusicBench retrieval metadata
 
 Keep `MusicBench_test_A.json` and `MusicBench_test_B.json` in the project
@@ -77,22 +68,37 @@ Missing labels are excluded from their frequency counts. A singleton label
 matches just one track. For labels shared by several tracks, attribute
 retrieval can have multiple correct matches.
 
-## MusicBench chord prompt retrieval (default)
+## MusicBench chord retrieval and key classification (default)
 
 ```bash
-bash run_retrieval.sh          # MuLiX
-bash run_retrieval.sh --clap   # CLAP
+bash run_retrieval.sh
 ```
 
-Both evaluators use the original `prompt_ch` text with surrounding whitespace
+The default combined run encodes each recording once. Results go to
+`results/musicbench_combined_<timestamp>/`. Append `--task key` or
+`--task prompt_ch` to run just one task.
+
+### Key classification
+
+All 400 recordings, including those without chord prompts, are compared
+against 24 key descriptions using `musicbench_prompts.key`. The highest
+cosine similarity determines the predicted key. The summary reports exact
+accuracy and mean [MIREX weighted credit](https://mir-eval.readthedocs.io/latest/api/key.html).
+Exact keys score 1, same-mode fifths in either direction 0.5, relative
+major/minor 0.3, parallel major/minor 0.2 and other errors 0.
+Enharmonic spellings are equivalent. See `key_classification.jsonl` for
+each recording's prediction, reference, relationship and credit.
+
+### Chord retrieval
+
+MuLiX uses the original `prompt_ch` text with surrounding whitespace
 removed. A and B agree on all 400 locations, so each recording is used once.
-The 22 blank prompts are skipped before audio loading. Text-to-audio ranks
+Chord retrieval excludes 22 blank prompts. Text-to-audio ranks
 378 tracks for each of 361 distinct prompts. All recordings sharing the exact
 prompt are relevant. Audio-to-text ranks the 361 prompts for each track.
 Different wordings of the same chord sequence count as separate prompts.
 
-Results go to `results/musicbench_prompt_ch_<timestamp>/` for MuLiX and
-`results/musicbench_clap_prompt_ch_<timestamp>/` for CLAP. The summary
+Chord-only results go to `results/musicbench_prompt_ch_<timestamp>/` for MuLiX. The summary
 records excluded locations, Hit@10, Hit@50, recall, mAP and MRR.
 
 ## MusicBench main-caption retrieval
@@ -101,7 +107,6 @@ Place the MusicBench tar archive in `dataset/` and run
 
 ```bash
 bash run_retrieval.sh --task captions
-# For CLAP use bash run_retrieval.sh --clap --task captions
 # Or directly with an installed MuLiX environment
 python evaluate_retrieval.py --task captions
 ```
