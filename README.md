@@ -8,16 +8,21 @@ with `--task`. Use `python evaluate_retrieval.py --list-tasks` to list choices.
 
 | Task | Evaluation |
 | --- | --- |
-| `combined` | Original chord prompts and weighted key classification (default) |
 | `prompt_ch` | Original chord prompt retrieval |
 | `key` | Weighted key classification only |
-| `captions` | Main captions A and B, scored separately |
+| `main_caption` | Main captions A and B, scored separately |
+| `alt_caption` | Alternate captions A and B, scored separately |
+| `combined` | Original chord prompts and weighted key classification (default) |
+| `captions` | Legacy name for main caption retrieval |
 | `main_caption_A`, `main_caption_B` | One main-caption split |
 | `attributes` | All five generated attribute retrieval tasks |
 | `key_retrieval`, `mode`, `bpm`, `beats_per_bar`, `chord_progression` | One generated attribute retrieval task |
 
 ```bash
-bash run_retrieval.sh --task bpm
+bash run_retrieval.sh --task prompt_ch
+bash run_retrieval.sh --task key
+bash run_retrieval.sh --task main_caption
+bash run_retrieval.sh --task alt_caption
 ```
 
 ## New SSH server
@@ -101,25 +106,25 @@ Different wordings of the same chord sequence count as separate prompts.
 Chord-only results go to `results/musicbench_prompt_ch_<timestamp>/` for MuLiX. The summary
 records excluded locations, Hit@10, Hit@50, recall, mAP and MRR.
 
-## MusicBench main-caption retrieval
+## MusicBench main and alternate caption retrieval
 
 Place the MusicBench tar archive in `dataset/` and run
 
 ```bash
-bash run_retrieval.sh --task captions
-# Or directly with an installed MuLiX environment
-python evaluate_retrieval.py --task captions
+bash run_retrieval.sh --task main_caption
+bash run_retrieval.sh --task alt_caption
 ```
 
 Each recording is encoded once. Test A and B are scored separately, each
-with 400 recordings and 400 original `main_caption` strings. The evaluator
+with 400 recordings and 400 strings from the selected field. The evaluator
 matches by `location`, so JSON line order has no effect. Each caption has
 one correct recording and each recording has one correct caption per split.
 MuLiX adds its usual text prefix. The caption token limit is 256 to fit both
 files, including the longer B captions. No attribute prompts are added.
 
-Compare `metrics.main_caption_A` and `metrics.main_caption_B` in
-`results/musicbench_captions_<timestamp>/summary.json`. Each contains
+Read `results/musicbench_<task>_<timestamp>/summary.json`. The split keys
+under `metrics` use the selected field, for example `alt_caption_A` and
+`alt_caption_B`. Each contains
 `text_to_audio` and `audio_to_text` scores. With one positive per query,
 Recall@K equals Hit@K and mAP equals MRR. The console and summary report
 Hit@10 and Hit@50 using the full ranking. Four JSONL files record the

@@ -14,10 +14,12 @@ from musicbench_stats import ROOT, attributes, load
 CAPTION_TOKENS = 256
 HIT_CUTOFFS = (10, 50)
 TASKS = {
-    "combined": "Chord prompt retrieval and weighted key classification",
-    "prompt_ch": "Original MusicBench chord prompts",
+    "prompt_ch": "Original MusicBench chord prompt retrieval",
     "key": "Weighted key classification only",
-    "captions": "Main captions A and B, scored separately",
+    "main_caption": "Main caption retrieval on A and B, scored separately",
+    "alt_caption": "Alternate caption retrieval on A and B, scored separately",
+    "combined": "Chord prompt retrieval and weighted key classification",
+    "captions": "Main captions A and B (legacy name)",
     "main_caption_A": "Main captions from test A only",
     "main_caption_B": "Main captions from test B only",
     "attributes": "All five generated attribute prompts",
@@ -36,13 +38,13 @@ def select_task(config, override=None):
     return task
 
 
-def caption_metadata(splits="AB"):
+def caption_metadata(splits="AB", caption_field="main_caption"):
     tracks = {}
     for split in splits:
-        field = f"main_caption_{split}"
+        field = f"{caption_field}_{split}"
         for row in load(ROOT / f"MusicBench_test_{split}.json"):
             location = row["location"]
-            caption = row.get("main_caption")
+            caption = row.get(caption_field)
             if not isinstance(caption, str) or not caption.strip():
                 raise ValueError(f"Missing {field} for {location}")
             pair = tracks.setdefault(location, {})
@@ -272,10 +274,11 @@ def main():
             tracks = {p: row for p, row in tracks.items() if row["prompt_ch"]}
         prompts = {"prompt_ch": "{value}"}
         print(f"Excluding {len(excluded)} blank prompts from chord retrieval.")
-    elif args.task in ("captions", "main_caption_A", "main_caption_B"):
-        splits = "AB" if args.task == "captions" else args.task[-1]
-        tracks = caption_metadata(splits)
-        prompts = {f"main_caption_{split}": None for split in splits}
+    elif args.task in ("captions", "main_caption", "alt_caption", "main_caption_A", "main_caption_B"):
+        splits = args.task[-1] if args.task in ("main_caption_A", "main_caption_B") else "AB"
+        caption_field = "alt_caption" if args.task == "alt_caption" else "main_caption"
+        tracks = caption_metadata(splits, caption_field)
+        prompts = {f"{caption_field}_{split}": None for split in splits}
     else:
         field = "key" if args.task == "key_retrieval" else args.task
         fields = attributes({}) if args.task == "attributes" else [field]
@@ -314,7 +317,7 @@ def main():
     if args.task in ("combined", "prompt_ch"):
         results["prompt_ch"]["excluded_missing_label"] = len(excluded)
         report["excluded_blank_prompts"] = excluded
-    if args.task in ("captions", "main_caption_A", "main_caption_B", "prompt_ch", "combined"):
+    if any(template is None or field == "prompt_ch" for field, template in prompts.items()):
         report["max_text_tokens"] = CAPTION_TOKENS
     else:
         report["prompts"] = prompts

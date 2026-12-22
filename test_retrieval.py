@@ -8,6 +8,21 @@ from evaluate_retrieval import caption_metadata, chord_prompt_metadata, key_rela
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_requested_tasks(self):
+        for task in ("prompt_ch", "key", "main_caption", "alt_caption"):
+            with self.subTest(task=task):
+                self.assertEqual(select_task({"retrieval_task": task}), task)
+                self.assertEqual(select_task({}, task), task)
+
+    def test_alternate_captions_use_original_field(self):
+        rows = [{"location": "x", "main_caption": "main", "alt_caption": "alternate"}]
+        with patch("evaluate_retrieval.load", return_value=rows):
+            self.assertEqual(caption_metadata(caption_field="alt_caption"),
+                             {"x": {"alt_caption_A": "alternate", "alt_caption_B": "alternate"}})
+        with patch("evaluate_retrieval.load", return_value=[{"location": "x", "main_caption": "main"}]):
+            with self.assertRaisesRegex(ValueError, "Missing alt_caption_A"):
+                caption_metadata(caption_field="alt_caption")
+
     def test_task_selection(self):
         self.assertEqual(select_task({}), "combined")
         config = {"retrieval_task": "bpm"}
