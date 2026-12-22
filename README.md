@@ -1,5 +1,32 @@
 # MuLiX audio evaluation
 
+## New SSH server
+
+On a fresh Vast.ai instance with Python 3.12 at `/venv/main/bin/python`,
+clone the evaluation repo and run the following once. Reuse an existing
+model download if already present.
+
+```bash
+cd /workspace/MULIX-eval
+/venv/main/bin/python -m pip install huggingface_hub==0.36.2
+/venv/main/bin/hf download theodoredc/MuLiX-Text-Audio --revision 1c959b0054bb987c9875cc8c9415309a7186ecd3 --local-dir mulix
+/venv/main/bin/python -m pip install -r mulix/requirements.txt
+```
+
+Put the MusicBench tar in `dataset/`. For each run, including after reconnecting,
+use the launcher from the repo root.
+
+```bash
+bash run_retrieval.sh
+```
+
+The launcher checks the MuLiX import before reading audio. If it detects the
+`torchvision::nms` error with PyTorch `2.8.0+cu128`, it installs the matching
+`torchvision 0.23.0+cu128` in the project and retries. It sets `PYTHONPATH`
+for this run only. Other import errors are printed unchanged. Use
+`bash run_retrieval.sh --help` to check imports without starting evaluation.
+Set `MULIX_PYTHON` to an absolute interpreter path for a different environment.
+
 ## MusicBench retrieval metadata
 
 Keep `MusicBench_test_A.json` and `MusicBench_test_B.json` in the project
@@ -26,7 +53,7 @@ retrieval can have multiple correct matches.
 Use the MuLiX installation below with the full-track classifier. Put one
 MusicBench tar archive inside `dataset/` or supply an extracted directory.
 WAV basenames must match the JSON locations. Wrapper directories are fine.
-On the SSH server, use the same `PYTHONPATH` setup as for GTZAN.
+On the SSH server, use `bash run_retrieval.sh` as described above.
 
 ```bash
 python evaluate_retrieval.py

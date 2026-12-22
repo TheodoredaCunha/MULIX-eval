@@ -1,4 +1,5 @@
 .venv/
+.mulix-packages/
 __pycache__/
 mulix/
 dataset/*
