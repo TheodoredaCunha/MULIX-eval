@@ -91,6 +91,25 @@ def rank(scores, queries, candidates, expected, labels, output):
             **{key: mean(row[key] for row in rows) for key in rows[0]}}
 
 
+class MulixEncoder:
+    name = "mulix"
+    prefix = "musicbench"
+
+    def __init__(self, device):
+        sys.path.insert(0, str(ROOT / "mulix"))
+        from classify import MuLiX
+
+        self.model = MuLiX(device=device)
+
+    def encode_audio(self, source):
+        return self.model._encode_track(source)
+
+    def encode_text(self, texts, captions):
+        encoder = self.model.model
+        options = {"max_length": CAPTION_TOKENS} if captions else {}
+        return encoder.text_projection(encoder.text_encoder(texts, **options))
+
+
 def evaluate(model, audio, tracks, prompts, folder):
     import torch
     from torch.nn.functional import normalize
@@ -108,9 +127,7 @@ def evaluate(model, audio, tracks, prompts, folder):
         stats = results[field] = {"excluded_missing_label": len(audio) - len(paths)}
         if not paths:
             continue
-        encoder = model.model
-        options = {"max_length": CAPTION_TOKENS} if captions else {}
-        text = torch.cat([encoder.text_projection(encoder.text_encoder(texts[i:i+32], **options))
+        text = torch.cat([model.encode_text(texts[i:i+32], captions)
                           for i in range(0, len(texts), 32)])
         clips = torch.cat([audio[p] for p in paths])
         scores = (normalize(text) @ normalize(clips).T).cpu()
@@ -132,8 +149,8 @@ def evaluate(model, audio, tracks, prompts, folder):
     return results
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(encoder_class=MulixEncoder):
+    parser = argparse.ArgumentParser(description=f"MusicBench retrieval with {encoder_class.name}")
     parser.add_argument("--task", choices=("captions", "attributes"), default="captions",
                         help="Compare main captions A and B (default) or musical attributes")
     parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
@@ -156,13 +173,10 @@ def main():
         if location in audio:
             raise SystemExit(f"Duplicate audio file: {location}")
         if not audio:
-            sys.path.insert(0, str(ROOT / "mulix"))
             import torch
-            from classify import MuLiX
-
-            model = MuLiX(device=device)
+            model = encoder_class(device=device)
         with torch.inference_mode():
-            audio[location] = model._encode_track(source)
+            audio[location] = model.encode_audio(source)
         if len(audio) % 20 == 0:
             print(f"Encoded {len(audio)}/{len(tracks)} tracks", flush=True)
     missing = sorted(tracks.keys() - audio.keys())
@@ -171,12 +185,12 @@ def main():
     if missing and not args.allow_partial:
         raise SystemExit(f"Missing {len(missing)} tracks including {missing[0]}. "
                          "Use --allow-partial only for a subset test.")
-    folder = ROOT / "results" / f"musicbench_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder = ROOT / "results" / f"{model.prefix}_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
     folder.mkdir(parents=True)
     with torch.inference_mode():
         results = evaluate(model, audio, tracks, prompts, folder)
     report = {"source": str(path), "device": device, "tracks": len(audio),
-              "missing_audio": missing, "task": args.task, "metrics": results}
+              "model": model.name, "missing_audio": missing, "task": args.task, "metrics": results}
     if args.task == "captions":
         report["max_text_tokens"] = CAPTION_TOKENS
     else:

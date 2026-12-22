@@ -6,14 +6,20 @@ python_bin="${MULIX_PYTHON:-/venv/main/bin/python}"
 if [[ ! -x "$python_bin" ]]; then
     python_bin=$(command -v python3)
 fi
-if [[ ! -f mulix/requirements.txt || ! -f mulix/model.safetensors ]]; then
+script=evaluate_retrieval.py
+check='import sys; sys.path.insert(0, "mulix"); from classify import MuLiX; from transformers import EncodecModel'
+if [[ "${1:-}" == "--clap" ]]; then
+    shift
+    script=evaluate_clap.py
+    check='from transformers import ClapModel, ClapProcessor'
+elif [[ ! -f mulix/requirements.txt || ! -f mulix/model.safetensors ]]; then
     echo "Download MuLiX first (see README.md, New SSH server)." >&2
     exit 1
 fi
 
 export PYTHONPATH="$PWD/.mulix-packages${PYTHONPATH:+:$PYTHONPATH}"
 check_model() {
-    "$python_bin" -c 'import sys; sys.path.insert(0, "mulix"); from classify import MuLiX; from transformers import EncodecModel'
+    "$python_bin" -c "$check"
 }
 
 if ! diagnostic=$(check_model 2>&1); then
@@ -27,4 +33,4 @@ if ! diagnostic=$(check_model 2>&1); then
         --index-url https://download.pytorch.org/whl/cu128 torchvision==0.23.0+cu128
     check_model
 fi
-exec "$python_bin" evaluate_retrieval.py "$@"
+exec "$python_bin" "$script" "$@"

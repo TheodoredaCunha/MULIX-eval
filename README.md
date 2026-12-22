@@ -27,6 +27,35 @@ for this run only. Other import errors are printed unchanged. Use
 `bash run_retrieval.sh --help` to check imports without starting evaluation.
 Set `MULIX_PYTHON` to an absolute interpreter path for a different environment.
 
+## Separate CLAP baseline
+
+Use the same MusicBench files as MuLiX. The CLAP entry point downloads
+[LAION CLAP HTSAT unfused](https://huggingface.co/laion/clap-htsat-unfused)
+on first use and records the pinned checkpoint revision in `summary.json`.
+It works without MuLiX weights. On the SSH server, run from the project root.
+
+```bash
+/venv/main/bin/python -m pip install -r requirements-clap.txt
+bash run_retrieval.sh --clap
+# Optional attribute benchmark
+bash run_retrieval.sh --clap --task attributes
+```
+
+For another environment, install the same requirements with its Python
+and run `python evaluate_clap.py --device cpu` or `--device cuda`.
+The same `--dataset` and `--allow-partial` flags apply to both evaluators.
+
+CLAP uses its own tokenizer on the original captions, with a 256-token
+limit. It mixes recordings to mono and resamples to 48 kHz. For long
+recordings it combines consecutive ten-second windows by duration-weighted
+averaging of normalized embeddings. This avoids random cropping. Both
+evaluators use the same recording IDs, relevance rules and cosine ranking.
+Compare the same task and split with identical audio coverage.
+
+CLAP writes its summary and per-query rankings to
+`results/musicbench_clap_captions_<timestamp>/` or
+`results/musicbench_clap_attributes_<timestamp>/`. Omit `--clap` to run MuLiX.
+
 ## MusicBench retrieval metadata
 
 Keep `MusicBench_test_A.json` and `MusicBench_test_B.json` in the project
