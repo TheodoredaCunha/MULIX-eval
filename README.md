@@ -1,5 +1,28 @@
 # MuLiX audio evaluation
 
+## MusicBench retrieval metadata
+
+Keep `MusicBench_test_A.json` and `MusicBench_test_B.json` in the project
+root. Both contain one JSON object per line. Run with Python 3.10 or newer.
+
+```bash
+python musicbench_stats.py
+```
+
+The script creates `dataset/` if missing. Place the audio tar archive there
+when available. The metadata check needs no audio or model dependencies.
+It prints a summary and writes `results/musicbench_stats.json` with label
+frequencies and cross-file comparisons. Re-running replaces this report.
+
+Tracks are matched by `location` and counted once per file using the first
+record for each location. Tempo uses exact BPM, beats per bar come from
+`prompt_bt`, and chord progressions preserve chord order and repetitions.
+Missing labels are excluded from their frequency counts. A singleton label
+matches just one track. For labels shared by several tracks, attribute
+retrieval can have multiple correct matches.
+
+## GTZAN genre classification
+
 Install the plotting dependency once in your evaluation environment.
 
 ```powershell

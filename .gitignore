@@ -3,5 +3,4 @@ __pycache__/
 mulix/
 dataset/*
 results/*
-!dataset/.gitkeep
 !results/.gitkeep
