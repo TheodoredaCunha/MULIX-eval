@@ -1,5 +1,38 @@
 # MuLiX audio evaluation
 
+## Choose a trained MuLiX checkpoint
+
+Set `model_variant` in the root `config.json` independently of `retrieval_task`.
+The two checkpoints differ in MusicConRec pretraining. Both accept audio and text.
+
+| Value | Pretraining | Weights |
+| --- | --- | --- |
+| `with_chord_beat` (default) | Chord-beat supervision | `model.safetensors` |
+| `no_chord_beat` | Reconstruction only | `model_no_chord_beat.safetensors` |
+| `both` | Run both sequentially | Both files |
+
+After updating this repo on an existing server, update the classifier and
+weights together once. Git ignores the downloaded `mulix/` directory.
+
+```bash
+cd /workspace/MULIX-eval
+/venv/main/bin/hf download theodoredc/MuLiX-Text-Audio --revision ac3cc904c23067037fca824ceacc35360a62d775 --local-dir mulix
+/venv/main/bin/python -m pip install -r mulix/requirements.txt
+```
+
+Use `--variant` for a single run without editing the config.
+
+```bash
+bash run_retrieval.sh --variant both --task combined
+bash run_retrieval.sh --variant with_chord_beat --task main_caption
+bash run_retrieval.sh --variant no_chord_beat --task alt_caption
+```
+
+With `both`, each checkpoint encodes the same dataset independently. The
+two output directories share a timestamp. Each summary includes
+`model_variant` and `checkpoint`. On Windows, run
+`.\.venv\Scripts\python.exe evaluate_retrieval.py --variant both --device cpu`.
+
 ## Choose a MusicBench task
 
 Set `"retrieval_task": "combined"` in the root `config.json` to any name
@@ -34,7 +67,7 @@ model download if already present.
 ```bash
 cd /workspace/MULIX-eval
 /venv/main/bin/python -m pip install huggingface_hub==0.36.2
-/venv/main/bin/hf download theodoredc/MuLiX-Text-Audio --revision 1c959b0054bb987c9875cc8c9415309a7186ecd3 --local-dir mulix
+/venv/main/bin/hf download theodoredc/MuLiX-Text-Audio --revision ac3cc904c23067037fca824ceacc35360a62d775 --local-dir mulix
 /venv/main/bin/python -m pip install -r mulix/requirements.txt
 ```
 
@@ -80,7 +113,7 @@ bash run_retrieval.sh
 ```
 
 The default combined run encodes each recording once. Results go to
-`results/musicbench_combined_<timestamp>/`. Append `--task key` or
+`results/musicbench_combined_<variant>_<timestamp>/`. Append `--task key` or
 `--task prompt_ch` to run just one task.
 
 ### Key classification
@@ -103,7 +136,7 @@ Chord retrieval excludes 22 blank prompts. Text-to-audio ranks
 prompt are relevant. Audio-to-text ranks the 361 prompts for each track.
 Different wordings of the same chord sequence count as separate prompts.
 
-Chord-only results go to `results/musicbench_prompt_ch_<timestamp>/` for MuLiX. The summary
+Chord-only results go to `results/musicbench_prompt_ch_<variant>_<timestamp>/` for MuLiX. The summary
 records excluded locations, Hit@10, Hit@50, recall, mAP and MRR.
 
 ## MusicBench main and alternate caption retrieval
@@ -122,7 +155,7 @@ one correct recording and each recording has one correct caption per split.
 MuLiX adds its usual text prefix. The caption token limit is 256 to fit both
 files, including the longer B captions. No attribute prompts are added.
 
-Read `results/musicbench_<task>_<timestamp>/summary.json`. The split keys
+Read `results/musicbench_<task>_<variant>_<timestamp>/summary.json`. The split keys
 under `metrics` use the selected field, for example `alt_caption_A` and
 `alt_caption_B`. Each contains
 `text_to_audio` and `audio_to_text` scores. With one positive per query,
@@ -165,7 +198,7 @@ similarity. For text-to-audio, every track with the exact value is relevant.
 For audio-to-text, each clip retrieves one correct text among distinct values.
 Tied scores retain sorted candidate order.
 
-Each attribute run writes `results/musicbench_attributes_<timestamp>/summary.json` and a JSONL
+Each attribute run writes `results/musicbench_attributes_<variant>_<timestamp>/summary.json` and a JSONL
 file per attribute and direction with the top ten matches per query.
 Metrics average equally across queries within a task. **mAP** averages precision
 at each relevant rank. **MRR** averages the reciprocal first relevant rank.
@@ -329,7 +362,7 @@ latest version instead, omit `--revision` and its hash.
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-eval.txt
 .\.venv\Scripts\python.exe -m pip install huggingface_hub==0.36.2
-.\.venv\Scripts\hf.exe download theodoredc/MuLiX-Text-Audio --revision 1c959b0054bb987c9875cc8c9415309a7186ecd3 --local-dir mulix
+.\.venv\Scripts\hf.exe download theodoredc/MuLiX-Text-Audio --revision ac3cc904c23067037fca824ceacc35360a62d775 --local-dir mulix
 .\.venv\Scripts\python.exe -m pip install -r mulix/requirements.txt
 ```
 

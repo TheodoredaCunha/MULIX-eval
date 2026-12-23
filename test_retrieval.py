@@ -4,10 +4,30 @@ import unittest
 
 from unittest.mock import patch
 
-from evaluate_retrieval import caption_metadata, chord_prompt_metadata, key_relation, rank, select_task
+from evaluate_retrieval import caption_metadata, chord_prompt_metadata, key_relation, rank, select_task, select_variants
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_both_runs_same_task_and_timestamp(self):
+        from evaluate_retrieval import main
+        with patch("sys.argv", ["eval", "--variant", "both", "--task", "key"]), \
+             patch("pathlib.Path.is_file", return_value=True), \
+             patch("evaluate_retrieval.run_evaluation") as run:
+            main()
+        first, second = run.call_args_list
+        self.assertEqual(first.args[0].task, "key")
+        self.assertEqual(second.args[0].task, "key")
+        self.assertEqual((first.args[2], second.args[2]), ("with_chord_beat", "no_chord_beat"))
+        self.assertEqual(first.args[3], second.args[3])
+
+    def test_variant_selection(self):
+        self.assertEqual(select_variants({}), ("with_chord_beat",))
+        config = {"model_variant": "no_chord_beat"}
+        self.assertEqual(select_variants(config), ("no_chord_beat",))
+        self.assertEqual(select_variants(config, "both"), ("with_chord_beat", "no_chord_beat"))
+        with self.assertRaises(SystemExit):
+            select_variants({"model_variant": "unknown"})
+
     def test_requested_tasks(self):
         for task in ("prompt_ch", "key", "main_caption", "alt_caption"):
             with self.subTest(task=task):

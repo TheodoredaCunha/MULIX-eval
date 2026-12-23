@@ -6,7 +6,7 @@ python_bin="${MULIX_PYTHON:-/venv/main/bin/python}"
 if [[ ! -x "$python_bin" ]]; then
     python_bin=$(command -v python3)
 fi
-if [[ ! -f mulix/requirements.txt || ! -f mulix/model.safetensors ]]; then
+if [[ ! -f mulix/classify.py || ! -f mulix/requirements.txt ]]; then
     echo "Download MuLiX first (see README.md, New SSH server)." >&2
     exit 1
 fi

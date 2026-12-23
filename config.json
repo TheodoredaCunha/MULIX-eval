@@ -1,5 +1,6 @@
 {
   "dataset_path": "dataset",
+  "model_variant": "with_chord_beat",
   "retrieval_task": "combined",
   "musicbench_prompts": {
     "key": "The key is {value}.",

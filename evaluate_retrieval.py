@@ -1,5 +1,6 @@
 """Bidirectional MusicBench retrieval using MuLiX cosine similarity."""
 import argparse
+import inspect
 import io
 import json
 import sys
@@ -12,6 +13,21 @@ from statistics import mean
 from musicbench_stats import ROOT, attributes, load
 
 CAPTION_TOKENS = 256
+CHECKPOINTS = {
+    "with_chord_beat": "model.safetensors",
+    "no_chord_beat": "model_no_chord_beat.safetensors",
+}
+
+
+def select_variants(config, override=None):
+    choice = override if override is not None else config.get("model_variant", "with_chord_beat")
+    if choice == "both":
+        return tuple(CHECKPOINTS)
+    if not isinstance(choice, str) or choice not in CHECKPOINTS:
+        raise SystemExit("Set model_variant to with_chord_beat, no_chord_beat or both.")
+    return (choice,)
+
+
 HIT_CUTOFFS = (10, 50)
 TASKS = {
     "prompt_ch": "Original MusicBench chord prompt retrieval",
@@ -128,11 +144,16 @@ def rank(scores, queries, candidates, expected, labels, output):
 
 
 class MulixEncoder:
-    def __init__(self, device):
+    def __init__(self, device, variant):
         sys.path.insert(0, str(ROOT / "mulix"))
         from classify import MuLiX
 
-        self.model = MuLiX(device=device)
+        options = {}
+        if variant == "no_chord_beat":
+            if "no_chord_beat" not in inspect.signature(MuLiX).parameters:
+                raise SystemExit("Update the MuLiX classifier and weights using the README download command.")
+            options["no_chord_beat"] = True
+        self.model = MuLiX(device=device, **options)
 
     def encode_audio(self, source):
         return self.model._encode_track(source)
@@ -242,6 +263,8 @@ def classify_keys(model, audio, keys, template, folder):
 
 def main():
     parser = argparse.ArgumentParser(description="MusicBench retrieval with MuLiX")
+    parser.add_argument("--variant", choices=(*CHECKPOINTS, "both"),
+                        help="Override model_variant in config.json")
     parser.add_argument("--task", choices=TASKS, help="Override retrieval_task in config.json")
     parser.add_argument("--list-tasks", action="store_true", help="Show task names and exit")
     parser.add_argument("--dataset", type=Path, help="MusicBench tar archive or directory")
@@ -254,6 +277,18 @@ def main():
         return
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
     args.task = select_task(config, args.task)
+    variants = select_variants(config, args.variant)
+    for variant in variants:
+        weights = ROOT / "mulix" / CHECKPOINTS[variant]
+        if not weights.is_file():
+            raise SystemExit(f"Missing {weights}. Run hf download theodoredc/MuLiX-Text-Audio --local-dir mulix")
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    for variant in variants:
+        print(f"MuLiX: {variant} ({CHECKPOINTS[variant]})", flush=True)
+        run_evaluation(args, config, variant, run_id)
+
+
+def run_evaluation(args, config, variant, run_id):
     print(f"Task: {args.task} — {TASKS[args.task]}")
     path = args.dataset or ROOT / config["dataset_path"]
     device = args.device or config["device"]
@@ -295,7 +330,7 @@ def main():
             raise SystemExit(f"Duplicate audio file: {location}")
         if not audio:
             import torch
-            model = MulixEncoder(device=device)
+            model = MulixEncoder(device=device, variant=variant)
         with torch.inference_mode():
             audio[location] = model.encode_audio(source)
         if len(audio) % 20 == 0:
@@ -306,14 +341,15 @@ def main():
     if missing and not args.allow_partial:
         raise SystemExit(f"Missing {len(missing)} tracks including {missing[0]}. "
                          "Use --allow-partial only for a subset test.")
-    folder = ROOT / "results" / f"musicbench_{args.task}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder = ROOT / "results" / f"musicbench_{args.task}_{variant}_{run_id}"
     folder.mkdir(parents=True)
     with torch.inference_mode():
         results = evaluate(model, audio, tracks, prompts, folder)
         if args.task in ("combined", "key"):
             results["key_classification"] = classify_keys(model, audio, keys, key_template, folder)
     report = {"source": str(path), "device": device, "tracks": len(audio),
-              "model": "mulix", "missing_audio": missing, "task": args.task, "metrics": results}
+              "model": "mulix", "model_variant": variant, "checkpoint": CHECKPOINTS[variant],
+              "missing_audio": missing, "task": args.task, "metrics": results}
     if args.task in ("combined", "prompt_ch"):
         results["prompt_ch"]["excluded_missing_label"] = len(excluded)
         report["excluded_blank_prompts"] = excluded
